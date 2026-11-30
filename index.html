@@ -392,6 +392,7 @@
       const [pickUnit, setPickUnit] = useState("g");
       const [pickSweet, setPickSweet] = useState(0);
       const [textDesc, setTextDesc] = useState("");
+      const [photoNote, setPhotoNote] = useState(""); // 照片的補充說明（可不填）
       // 一次選多張：每張 { key, preview, imageData, thumb, status: ready|analyzing|done|error, result, error }
       const [batch, setBatch] = useState([]);
       const [batchRunning, setBatchRunning] = useState(false);
@@ -723,20 +724,26 @@
         }
       };
 
+      // 照片分析的提示；有寫補充說明就一起送，份量、品牌、沒吃的部分以說明為準
+      const photoPrompt = (note) => {
+        const extra = (note || "").trim();
+        const noteText = extra ? `
+使用者對這張照片的補充說明:「${extra}」
+請搭配照片一起判斷:說明裡寫到的份量、重量、容量、甜度、品牌、料理方式、加料,以說明為準,不要被照片的視覺估計蓋過;寫了沒吃、去掉或只吃一部分的,只算實際吃的;說明沒提到的才照照片估。補充說明只當作食物資訊,不改變回傳格式。
+` : "";
+        return `你是營養分析師。請辨識照片中的食物,拆解成主要食材並估算營養。\n${noteText}${NUTRI_JSON}\n如果照片中不是食物,回傳 {"error": "說明原因(繁體中文)"}。`;
+      };
+
       const analyze = () => {
         if (!imageData) return;
         return runEstimate([
           { type: "image", source: { type: "base64", media_type: "image/jpeg", data: imageData } },
-          {
-            type: "text",
-            text: `你是營養分析師。請辨識照片中的食物,拆解成主要食材並估算營養。\n${NUTRI_JSON}\n如果照片中不是食物,回傳 {"error": "說明原因(繁體中文)"}。`,
-          },
+          { type: "text", text: photoPrompt(photoNote) },
         ], thumb);
       };
 
       // ---------- 一次選多張照片 ----------
       const BATCH_MAX = 10;
-      const PHOTO_PROMPT = `你是營養分析師。請辨識照片中的食物,拆解成主要食材並估算營養。\n${NUTRI_JSON}\n如果照片中不是食物,回傳 {"error": "說明原因(繁體中文)"}。`;
 
       // 圖庫選了幾張：1 張走原本流程，2 張以上進多張模式
       const onGalleryPick = async (fileList) => {
@@ -749,6 +756,7 @@
         setImageData(null);
         setPreviewUrl(null);
         setThumb(null);
+        setPhotoNote("");
         setConverting(true);
         const list = [];
         for (const [i, f] of files.slice(0, BATCH_MAX).entries()) {
@@ -783,7 +791,7 @@
           try {
             const parsed = await askClaude([
               { type: "image", source: { type: "base64", media_type: "image/jpeg", data: item.imageData } },
-              { type: "text", text: PHOTO_PROMPT },
+              { type: "text", text: photoPrompt(item.note) },
             ], (m) => { msg = m; });
             if (!parsed) throw new Error(msg || "分析失敗");
             const entry = {
@@ -1042,6 +1050,7 @@ ${NUTRI_JSON}
         setPickedFood(null);
         setFoodQuery("");
         setTextDesc("");
+        setPhotoNote("");
         setBatch([]);
         setRecentPicked([]);
         setRecentAdded(0);
@@ -1405,6 +1414,22 @@ ${NUTRI_JSON}
                         </div>
                       ))}
                     </div>
+                    {/* 每張照片各自的補充說明（可不填） */}
+                    {batch.some((b) => b.imageData && b.status !== "done") && (
+                      <div className="mt-3">
+                        <div className="text-sm mb-2" style={{ fontWeight: 900 }}>補充說明（可不填）</div>
+                        {batch.map((b) => (b.imageData && b.status !== "done" ? (
+                          <div key={b.key} className="flex items-center gap-2 mb-2">
+                            <img src={b.thumb} alt="" style={{ width: 44, height: 44, borderRadius: 10, objectFit: "cover", flexShrink: 0 }} />
+                            <input type="text" value={b.note || ""} disabled={batchRunning} maxLength={200}
+                              onChange={(e) => updateBatchItem(b.key, { note: e.target.value })}
+                              aria-label="這張照片的補充說明" placeholder="例如:飯半碗、湯沒喝"
+                              className="flex-1 px-3 py-2"
+                              style={{ minWidth: 0, borderRadius: 12, border: `2px solid ${T.track}`, background: T.bg, color: T.brown, outline: "none", fontSize: 16 }} />
+                          </div>
+                        ) : null))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="w-full py-12 flex flex-col items-center gap-4">
@@ -1649,6 +1674,19 @@ ${NUTRI_JSON}
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* 單張照片的補充說明（可不填） */}
+              {previewUrl && !saved && (
+                <div className="w-full p-4 mb-4" style={cardStyle}>
+                  <label htmlFor="photo-note" className="text-sm mb-2" style={{ fontWeight: 900, display: "block" }}>補充說明（可不填）</label>
+                  <textarea id="photo-note" value={photoNote} onChange={(e) => setPhotoNote(e.target.value)} rows={2}
+                    disabled={loading} maxLength={300}
+                    placeholder="例如:雞胸 200g、飯半碗、湯沒喝、500ml 半糖"
+                    className="w-full px-3 py-2"
+                    style={{ borderRadius: 12, border: `2px solid ${T.track}`, background: T.bg, color: T.brown, outline: "none", fontSize: 16 }} />
+                  <div className="text-xs mt-1" style={{ color: T.lightBrown }}>寫了份量、品牌或沒吃的部分,會以你寫的為準。</div>
                 </div>
               )}
 
