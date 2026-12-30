@@ -1917,15 +1917,11 @@ ${NUTRI_JSON}
               const md = (d) => d.slice(5).split("-").map(Number).join("/");
               const defText = (v) => (v >= 0 ? `−${v}` : `+${-v}`);
               const pick = (d) => { if (d.date <= todayStr()) setSelectedDate(d.date); };
-              const cell = { textAlign: "center", padding: "5px 0", fontSize: 12.5, whiteSpace: "nowrap" };
-              const head = { ...cell, textAlign: "left", color: T.lightBrown, fontWeight: 800 };
+              const H = 120; // 長條區高度
+              const top = Math.max(2000, ...wk.days.map((d) => Math.max(d.eat, d.used)));
+              const px = (v) => Math.round((v / top) * H);
+              const sel = wk.days.find((d) => d.date === selectedDate);
               const arrow = { ...btnOutline, border: `2px solid ${T.track}` };
-              const row = (label, render) => (
-                <tr style={{ borderTop: `1px solid ${T.track}` }}>
-                  <td style={head}>{label}</td>
-                  {wk.days.map((d) => <td key={d.date} onClick={() => pick(d)} style={{ ...cell, background: d.date === selectedDate ? T.bg : "transparent" }}>{render(d)}</td>)}
-                </tr>
-              );
               return (
                 <div className="w-full p-4 mb-4" style={cardStyle}>
                   <div className="flex items-center justify-between mb-2">
@@ -1941,26 +1937,33 @@ ${NUTRI_JSON}
                     </div>
                     <button onClick={() => shift(7)} aria-label="下一週" className="px-3 py-1" style={arrow}>›</button>
                   </div>
-                  <table className="w-full" style={{ borderCollapse: "collapse", tableLayout: "fixed" }}>
-                    <colgroup><col style={{ width: 30 }} />{wk.days.map((d) => <col key={d.date} />)}</colgroup>
-                    <tbody>
-                      <tr>
-                        <td style={head}></td>
-                        {wk.days.map((d) => (
-                          <td key={d.date} onClick={() => pick(d)} style={{ ...cell, fontWeight: 800, lineHeight: 1.3, color: d.date === todayStr() ? T.orange : T.brown, background: d.date === selectedDate ? T.bg : "transparent" }}>
-                            {d.w}<br />{Number(d.date.slice(8))}
-                          </td>
-                        ))}
-                      </tr>
-                      {row("吃進", (d) => d.eat || "—")}
-                      {row("消耗", (d) => d.used || "—")}
-                      {row("赤字", (d) => (
-                        <span style={{ fontWeight: 900, color: !d.counted ? T.lightBrown : d.used >= d.eat ? T.orange : T.red }}>
+                  <div className="flex justify-center gap-4 mb-2 text-xs" style={{ color: T.brown, fontWeight: 700 }}>
+                    <span className="flex items-center gap-1"><span style={{ width: 12, height: 12, borderRadius: 3, background: T.orange }} />吃進</span>
+                    <span className="flex items-center gap-1"><span style={{ width: 16, height: 3, background: T.brown }} />消耗</span>
+                  </div>
+                  <div className="grid grid-cols-7">
+                    {wk.days.map((d) => (
+                      <button key={d.date} onClick={() => pick(d)}
+                        aria-label={`${md(d.date)} 吃進 ${d.eat || "沒有紀錄"}，消耗 ${d.used || "還沒有資料"}`}
+                        className="flex flex-col items-center py-1"
+                        style={{ borderRadius: 10, background: d.date === selectedDate ? T.bg : "transparent" }}>
+                        {/* 長條＝吃進，橫線＝消耗；長條沒碰到橫線的空隙就是赤字 */}
+                        <div style={{ position: "relative", width: "100%", height: H + 4, borderBottom: `1px solid ${T.lightBrown}` }}>
+                          {d.eat > 0 && <div style={{ position: "absolute", bottom: 0, left: "22%", right: "22%", height: px(d.eat), borderRadius: "4px 4px 0 0", background: T.orange, opacity: d.counted ? 1 : 0.35 }} />}
+                          {d.used > 0 && <div style={{ position: "absolute", bottom: px(d.used), left: "8%", right: "8%", height: 3, background: T.brown, opacity: d.counted ? 1 : 0.35 }} />}
+                        </div>
+                        <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.3, marginTop: 4, color: T.brown }}>{d.w}<br />{Number(d.date.slice(8))}</div>
+                        <div style={{ fontSize: 13, fontWeight: 900, marginTop: 2, whiteSpace: "nowrap", color: !d.counted ? T.lightBrown : d.used >= d.eat ? T.brown : T.red }}>
                           {d.counted ? defText(d.used - d.eat) : d.note || "—"}
-                        </span>
-                      ))}
-                    </tbody>
-                  </table>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  {sel && (
+                    <div className="text-center text-sm mt-2" style={{ color: T.lightBrown, fontWeight: 700 }}>
+                      {md(sel.date)} 吃進 {sel.eat || "—"}・消耗 {sel.used || "—"}
+                    </div>
+                  )}
                 </div>
               );
             })()}
