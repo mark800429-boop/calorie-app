@@ -172,6 +172,32 @@
     const dateStrOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
     const todayStr = () => dateStrOf(new Date());
 
+    // 每日消耗（教練電腦端把 Garmin 實際消耗換算後推上來），算每週赤字用
+    const BURN_STORAGE = "daily_burn";
+    const loadBurn = () => { try { return JSON.parse(localStorage.getItem(BURN_STORAGE) || "{}"); } catch { return {}; } };
+    // 一天記不到這個熱量，多半是漏記，不算進赤字
+    const MIN_LOGGED_KCAL = 1200;
+    // 某天所在那一週的星期一
+    const mondayOf = (dateStr) => {
+      const [y, m, d] = dateStr.split("-").map(Number);
+      return new Date(y, m - 1, d - ((new Date(y, m - 1, d).getDay() + 6) % 7));
+    };
+    // 整理一週七天：每天的吃進、消耗、赤字；今天還沒過完、漏記、沒有消耗資料的不加總
+    const weekOf = (monday, summary, burn) => {
+      const days = WEEKDAYS.map((w, i) => {
+        const date = dateStrOf(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i));
+        const eat = summary[date] || 0;
+        const used = burn[date] || 0;
+        const today = todayStr();
+        const note = date > today ? "" : date === today ? "進行中" : !eat ? "沒記錄" : eat < MIN_LOGGED_KCAL ? "可能漏記" : !used ? "等消耗資料" : "";
+        return { date, w, eat, used, note, counted: date < today && !note };
+      });
+      const c = days.filter((d) => d.counted);
+      const eat = c.reduce((a, d) => a + d.eat, 0);
+      const used = c.reduce((a, d) => a + d.used, 0);
+      return { days, n: c.length, eat, used, deficit: used - eat };
+    };
+
     const emptyLog = () => ({ breakfast: [], lunch: [], dinner: [], snack: [] });
 
     const sumItems = (items) =>
@@ -217,13 +243,15 @@
     }
 
     function FoodDiary() {
-      const [view, setView] = useState("diary"); // diary | capture | calendar | settings
+      const [view, setView] = useState("diary"); // diary | capture | calendar | week | settings
       const [selectedDate, setSelectedDate] = useState(todayStr());
       const [activeMeal, setActiveMeal] = useState(null);
       const [dayLog, setDayLog] = useState(emptyLog());
       const [storageReady, setStorageReady] = useState(false);
       const [expandedId, setExpandedId] = useState(null);
       const [summary, setSummary] = useState({}); // { "YYYY-MM-DD": kcal }
+      const [burn, setBurn] = useState(loadBurn); // { "YYYY-MM-DD": 消耗大卡 }
+      const [weekStart, setWeekStart] = useState(() => mondayOf(todayStr()));
       const [calMonth, setCalMonth] = useState(() => {
         const d = new Date();
         return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -342,6 +370,26 @@
           document.removeEventListener("visibilitychange", onVisible);
           window.removeEventListener("online", onVisible);
         };
+      }, [syncUrl]);
+
+      // 有開雲端同步時，打開 App（或從背景切回來）就讀一次每日消耗
+      useEffect(() => {
+        if (!syncUrl) return;
+        const load = async () => {
+          try {
+            const sep = syncUrl.includes("?") ? "&" : "?";
+            const j = await (await fetch(`${syncUrl}${sep}action=burn`)).json();
+            if (!j.ok || !j.burn) return;
+            localStorage.setItem(BURN_STORAGE, JSON.stringify(j.burn));
+            setBurn(j.burn);
+          } catch {
+            // 離線：沿用手機上存的消耗
+          }
+        };
+        load();
+        const onVisible = () => { if (document.visibilityState === "visible") load(); };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => document.removeEventListener("visibilitychange", onVisible);
       }, [syncUrl]);
 
       // 有開雲端同步時，打開 App（或從背景切回來）就讀一次教練推送的目標
@@ -1351,6 +1399,83 @@ ${NUTRI_JSON}
         );
       }
 
+      // ============ 每週熱量赤字 ============
+      if (view === "week") {
+        const wk = weekOf(weekStart, summary, burn);
+        const shift = (n) => setWeekStart(new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + n));
+        const md = (d) => d.slice(5).replace("-", "/");
+        const defText = (v) => (v >= 0 ? `−${v}` : `+${-v}`);
+        const cell = { textAlign: "right", padding: "8px 0" };
+        return (
+          <div className="min-h-screen w-full flex flex-col items-center px-4 py-6"
+            style={{ background: T.bg, color: T.brown, fontFamily }}>
+            <div className="w-full max-w-md">
+              <div className="flex items-center gap-3 mb-4">
+                <button onClick={() => setView("diary")} className="px-4 py-2 text-sm" style={btnOutline}>
+                  ← 返回
+                </button>
+                <div className="text-lg" style={{ fontWeight: 900 }}>📊 每週熱量赤字</div>
+              </div>
+
+              <div className="w-full p-4" style={cardStyle}>
+                {/* 週切換 */}
+                <div className="flex items-center justify-between mb-3">
+                  <button onClick={() => shift(-7)} aria-label="上一週"
+                    className="px-3 py-1" style={{ ...btnOutline, border: `2px solid ${T.track}` }}>‹</button>
+                  <div style={{ fontWeight: 900 }}>{md(wk.days[0].date)}～{md(wk.days[6].date)}</div>
+                  <button onClick={() => shift(7)} aria-label="下一週"
+                    className="px-3 py-1" style={{ ...btnOutline, border: `2px solid ${T.track}` }}>›</button>
+                </div>
+
+                <div className="text-center py-3 mb-2" style={{ background: T.bg, borderRadius: 14 }}>
+                  <div className="text-sm" style={{ color: T.lightBrown, fontWeight: 700 }}>
+                    {wk.deficit >= 0 ? "這週熱量赤字" : "這週熱量超出"}
+                  </div>
+                  <div style={{ fontSize: 32, fontWeight: 900, color: wk.deficit >= 0 ? T.orange : T.red }}>
+                    {wk.n ? Math.abs(wk.deficit).toLocaleString() : "—"}
+                    <span className="text-sm ml-1">大卡</span>
+                  </div>
+                  <div className="text-sm" style={{ color: T.lightBrown }}>
+                    算了 {wk.n} 天{wk.n > 0 && `，平均每天 ${defText(Math.round(wk.deficit / wk.n))}`}
+                  </div>
+                </div>
+
+                <table className="w-full" style={{ borderCollapse: "collapse", fontSize: 16 }}>
+                  <thead>
+                    <tr style={{ color: T.lightBrown }}>
+                      <th style={{ ...cell, textAlign: "left" }}>日期</th>
+                      <th style={cell}>吃進</th><th style={cell}>消耗</th><th style={cell}>赤字</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {wk.days.map((d) => (
+                      <tr key={d.date} onClick={() => { if (d.date <= todayStr()) { setSelectedDate(d.date); setView("diary"); } }}
+                        style={{ borderTop: `1px solid ${T.track}`, color: d.counted ? T.brown : T.lightBrown }}>
+                        <td style={{ ...cell, textAlign: "left", fontWeight: 800, whiteSpace: "nowrap" }}>{md(d.date)} {d.w}</td>
+                        <td style={cell}>{d.eat || "—"}</td>
+                        <td style={cell}>{d.used || "—"}</td>
+                        <td style={{ ...cell, fontWeight: 900, whiteSpace: "nowrap", color: !d.counted ? T.lightBrown : d.used >= d.eat ? T.orange : T.red }}>
+                          {d.counted ? defText(d.used - d.eat) : d.note || "—"}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr style={{ borderTop: `2px solid ${T.brown}`, fontWeight: 900 }}>
+                      <td style={{ ...cell, textAlign: "left" }}>合計</td>
+                      <td style={cell}>{wk.eat || "—"}</td><td style={cell}>{wk.used || "—"}</td>
+                      <td style={cell}>{wk.n ? defText(wk.deficit) : "—"}</td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div className="mt-3 text-sm" style={{ color: T.lightBrown, lineHeight: 1.6 }}>
+                  − 是赤字（吃得比消耗少），+ 是超出。今天、沒記錄和不到 {MIN_LOGGED_KCAL} 大卡（可能漏記）的日子不算進合計，點日期可以去補記。
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
       // ============ 拍照/分析頁 ============
       if (view === "capture") {
         const meal = MEALS.find((mm) => mm.id === activeMeal);
@@ -1849,6 +1974,21 @@ ${NUTRI_JSON}
                   </React.Fragment>
                 )}
               </div>
+              {/* 所選日期那一週的赤字，點進去看每週列表 */}
+              {(() => {
+                const monday = mondayOf(selectedDate);
+                const wk = weekOf(monday, summary, burn);
+                return (
+                  <button onClick={() => { setWeekStart(monday); setView("week"); }}
+                    className="w-full flex justify-between items-center mt-3 px-3 py-2 text-sm"
+                    style={{ borderRadius: 12, background: T.bg, color: T.brown, fontWeight: 800 }}>
+                    <span>📊 {isToday ? "本週" : "那週"}{wk.deficit >= 0 ? "赤字" : "超出"}</span>
+                    <span style={{ color: wk.deficit >= 0 ? T.orange : T.red }}>
+                      {wk.n ? `${Math.abs(wk.deficit).toLocaleString()} 大卡（${wk.n} 天）` : "還沒有資料"} ›
+                    </span>
+                  </button>
+                );
+              })()}
               {syncUrl && pending.length > 0 && !flushing.current && (
                 <div className="text-xs mt-2" style={{ color: T.red, fontWeight: 700 }}>
                   ⚠ 有 {pending.length} 天的紀錄還沒同步,連上網路後打開 App 會自動補送
